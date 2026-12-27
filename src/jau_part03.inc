@@ -121,6 +121,26 @@ class AOT {
             push(is64?"rax":"eax");return;
         }
         if(e->k==Expr::Binary){
+            // O3 only folds pure, bounded integer literals. This is safe from
+            // signed overflow on both backends and does not erase side effects.
+            if(optimize>=3&&e->a&&e->b&&e->a->k==Expr::Lit&&e->b->k==Expr::Lit){
+                const auto* lhs=std::get_if<int64_t>(&e->a->v.data);
+                const auto* rhs=std::get_if<int64_t>(&e->b->v.data);
+                if(lhs&&rhs&&*lhs>=-1000000&&*lhs<=1000000&&*rhs>=-1000000&&*rhs<=1000000){
+                    int64_t value=0;bool fold=true;
+                    if(e->text=="+")value=*lhs+*rhs;
+                    else if(e->text=="-")value=*lhs-*rhs;
+                    else if(e->text=="*")value=*lhs**rhs;
+                    else if(e->text=="&")value=*lhs&*rhs;
+                    else if(e->text=="|")value=*lhs|*rhs;
+                    else if(e->text=="^")value=*lhs^*rhs;
+                    else fold=false;
+                    if(fold&&(is64||(value>=INT32_MIN&&value<=INT32_MAX))){
+                        o<<"  mov "<<(is64?"rax":"eax")<<", "<<value<<"\n";
+                        push(is64?"rax":"eax");return;
+                    }
+                }
+            }
             if(optimize>=2&&simple_atom(e->a.get())&&simple_atom(e->b.get())){atom_to(e->a.get(),is64?"rax":"eax");atom_to(e->b.get(),is64?"rcx":"ecx");}
             else{ex(e->a.get());ex(e->b.get());pop(is64?"rcx":"ecx");pop(is64?"rax":"eax");}
             std::string op=e->text;
@@ -189,21 +209,19 @@ class AOT {
         o<<"  xor eax,eax\n"<<c.end<<":\n  leave\n  ret\n";
     }
     std::string peephole(std::string s)const{
-        if(optimize<2)return s;
+        if(optimize<1)return s;
+        // Only remove register-neutral operations. Stack adjustments affect flags.
         const std::vector<std::pair<std::string,std::string>> rules={
             {"  push rax\n  pop rax\n",""},{"  push eax\n  pop eax\n",""},
             {"  push rcx\n  pop rcx\n",""},{"  push ecx\n  pop ecx\n",""},
-            {"  push rax\n  add rsp,8\n",""},{"  push eax\n  add esp,4\n",""}
+            {"  mov rax, rax\n",""},{"  mov eax, eax\n",""}
         };
         for(auto&r:rules){for(size_t p=0;(p=s.find(r.first,p))!=std::string::npos;)s.replace(p,r.first.size(),r.second);}
         return s;
     }
 public:
-    AOT(std::string t,bool lib=false,int opt=0,const std::vector<std::string>&ns={}):target(std::move(t)),library(lib),optimize(0),native_symbols(ns){
-        // v0.8.2 safety gate: AOT optimizations are intentionally disabled until
-        // each transformation has side-effect and control-flow regression tests.
-        // Accept -O flags for CLI compatibility, but never trade correctness for speed.
-        (void)opt;
+    AOT(std::string t,bool lib=false,int opt=0,const std::vector<std::string>&ns={}):target(std::move(t)),library(lib),optimize(opt),native_symbols(ns){
+        if(optimize<0||optimize>3)throw Error("AOT optimization level must be O0 through O3");
         win=target.rfind("windows",0)==0;is64=target.find("x86_64")!=std::string::npos;
         if(target!="linux-x86_64"&&target!="linux-x86"&&target!="windows-x86_64"&&target!="windows-x86")throw Error("unknown target: "+target);
     }
@@ -237,13 +255,13 @@ public:
             o<<c.end<<":\n  leave\n  ret\n";
         }
         if(!string_literals.empty()){o<<".section .rodata\n";for(auto&kv:string_literals)o<<kv.first<<": .asciz \""<<asm_string(kv.second)<<"\"\n";}
-        return o.str();
+        return peephole(o.str());
     }
 };
 Result compile_file(const std::string&input,const std::string&output,const CompileOptions&o){try{auto p=compile_program(input,o);save(p,output);return {true,"built "+output};}catch(const std::exception&e){return {false,e.what()};}}
 Result run_source(const std::string&input,const CompileOptions&o,const std::vector<std::string>&args){try{g_runtime_args=args;VM vm(compile_program(input,o),o.debug);vm.run();return {true,""};}catch(const std::exception&e){return {false,e.what()};}}
 Result run_bytecode(const std::string&input,const std::vector<std::string>&args){try{g_runtime_args=args;VM vm(load(input));vm.run();return {true,""};}catch(const std::exception&e){return {false,e.what()};}}
-Result emit_assembly(const std::string&input,const std::string&output,const std::string&target,const CompileOptions&o){try{auto ast=parse_file(input,o);AOT a(target,o.library_mode,o.optimize,o.native_symbols);write_text(output,a.gen(ast));return {true,"assembly emitted: "+output+" ("+target+", safe-AOT/O0)"};}catch(const std::exception&e){return {false,e.what()};}}
+Result emit_assembly(const std::string&input,const std::string&output,const std::string&target,const CompileOptions&o){try{auto ast=parse_file(input,o);AOT a(target,o.library_mode,o.optimize,o.native_symbols);write_text(output,a.gen(ast));return {true,"assembly emitted: "+output+" ("+target+", AOT/O"+std::to_string(o.optimize)+")"};}catch(const std::exception&e){return {false,e.what()};}}
 static bool shared_export_ident(const std::string&s){if(s.empty()||!(std::isalpha((unsigned char)s[0])||s[0]=='_'))return false;for(char c:s)if(!(std::isalnum((unsigned char)c)||c=='_'))return false;return true;}
 static void append_shared_export_aliases(const fs::path&asm_path,const CompileOptions&o){if(!o.shared)return;std::ofstream f(asm_path,std::ios::app);if(!f)throw Error("cannot append shared export aliases");for(auto&spec:o.exports){auto q=spec.find('=');std::string pub=q==std::string::npos?spec:spec.substr(0,q),in=q==std::string::npos?spec:spec.substr(q+1);if(!shared_export_ident(pub)||!shared_export_ident(in))throw Error("--export expects identifier or public=internal identifiers");std::string target=in.rfind("jau_fn_",0)==0?in:"jau_fn_"+in;if(pub!=target)f<<"\n.globl "<<pub<<"\n.set "<<pub<<","<<target<<"\n";}}
 Result native_build(const std::string&input,const std::string&output,const std::string&target,const CompileOptions&o){try{

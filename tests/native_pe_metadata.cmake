@@ -1,0 +1,20 @@
+if(NOT DEFINED JAUC OR NOT DEFINED SOURCE_DIR OR NOT DEFINED BIN_DIR OR NOT DEFINED JAU_VERSION)
+  message(FATAL_ERROR "JAUC, SOURCE_DIR, BIN_DIR and JAU_VERSION are required")
+endif()
+set(work "${BIN_DIR}/pe-metadata-regression")
+file(MAKE_DIRECTORY "${work}")
+execute_process(
+  COMMAND "${JAUC}" native "${SOURCE_DIR}/tests/native_optimizer.jau" --target windows-x86_64 -O3 -o "${work}/metadata.exe"
+  RESULT_VARIABLE rc OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr
+)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "Windows PE build failed: ${stdout}\n${stderr}")
+endif()
+file(STRINGS "${work}/metadata.exe" provenance REGEX "JauC V" LIMIT_COUNT 1)
+if(NOT provenance MATCHES "JauC V${JAU_VERSION}")
+  message(FATAL_ERROR "Expected compiler version not embedded in Windows PE: [${provenance}]")
+endif()
+file(STRINGS "${work}/metadata.exe" optimization REGEX "Optimization: O3" LIMIT_COUNT 1)
+if(NOT optimization MATCHES "Optimization: O3")
+  message(FATAL_ERROR "Requested optimization level not embedded in Windows PE")
+endif()
