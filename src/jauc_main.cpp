@@ -144,7 +144,7 @@ struct NativeCollector {
         for(auto&key:std::vector<std::string>{"imports","imports_"+platform,"imports_"+tk})for(auto&v:split_csv(manifest_value(mf,key)))add_unique(imports,v);
     }
     fs::path resolve_local(const fs::path& origin,const std::string& imp){std::vector<fs::path> cands{origin.parent_path()/imp};for(auto&i:options.import_paths)cands.push_back(fs::path(i)/imp);cands.push_back(jau_home_path()/"stdlib"/imp);cands.push_back(fs::current_path()/"stdlib"/imp);for(auto&c:cands)if(fs::exists(c))return c;return {};}
-    void scan_text(const std::string& text,const fs::path& origin){std::regex re(R"(^\s*import\s+\"([^\"]+)\"\s*;?\s*$)");std::istringstream in(text);std::string line;while(std::getline(in,line)){std::smatch m;if(!std::regex_match(line,m,re))continue;std::string imp=m[1].str();if(imp.rfind("pkg:",0)==0)package(imp.substr(4));else{auto p=resolve_local(origin,imp);if(!p.empty())file(p);}}}
+    void scan_text(const std::string& text,const fs::path& origin){static const std::regex re(R"(^\s*(?:import|use)\s+\"([^\"]+)\"\s*;?\s*$)");std::istringstream in(text);std::string line;while(std::getline(in,line)){std::smatch m;if(!std::regex_match(line,m,re))continue;std::string imp=m[1].str();if(imp.rfind("pkg:",0)==0)package(imp.substr(4));else{auto p=resolve_local(origin,imp);if(!p.empty())file(p);}}}
     void file(const fs::path&p){std::error_code ec;auto a=fs::weakly_canonical(p,ec);std::string k=ec?p.string():a.string();if(!files.insert(k).second)return;scan_text(read_text(p),p);}
     void package(const std::string& spec){
         auto slash=spec.find('/');std::string name=slash==std::string::npos?spec:spec.substr(0,slash),sub=slash==std::string::npos?"":spec.substr(slash+1);if(!packages.insert(name).second)return;
@@ -246,7 +246,7 @@ static int jauc_main_impl(int argc, char** argv) {
     if (argc < 2) { help(); return 0; }
     std::string cmd = argv[1];
     if (cmd == "--version" || cmd == "version") { std::cout << jau::version() << "\n"; return 0; }
-    if (cmd == "targets") { std::cout << "linux-x86_64\nlinux-x86\nwindows-x86_64\nwindows-x86\n"; return 0; }
+    if (cmd == "targets") { std::cout << "linux-x86_64\nlinux-x86\nwindows-x86_64\nwindows-x86\nandroid-armv7\nandroid-arm64\nandroid-x86\nandroid-x86_64\n"; return 0; }
     if (argc < 3) { help(); return 2; }
     std::string input = argv[2], output, target, runtime; std::vector<std::string> runargs; jau::CompileOptions opt; bool optimize_set=false;
     for (int i = 3; i < argc; ++i) { std::string a = argv[i]; if (a == "--") { for (++i; i < argc; ++i) runargs.push_back(argv[i]); break; } if (a == "-o" && i + 1 < argc) output = argv[++i]; else if (a == "--target" && i + 1 < argc) target = argv[++i]; else if (a == "--runtime" && i + 1 < argc) runtime = argv[++i]; else if (a == "--library") opt.library_mode = true; else if (a == "--debug") opt.debug = true; else if (a == "--link" && i + 1 < argc) opt.native_inputs.push_back(argv[++i]); else if (a == "--system-lib" && i + 1 < argc) opt.system_libs.push_back(argv[++i]); else if (a == "--import" && i + 1 < argc) opt.native_imports.push_back(argv[++i]); else if (a == "--subsystem" && i + 1 < argc) opt.subsystem=lower_copy_local(argv[++i]); else if (a == "--export" && i + 1 < argc) opt.exports.push_back(argv[++i]); else if (a == "-I" && i + 1 < argc) opt.import_paths.push_back(argv[++i]); else if (a.rfind("-O", 0) == 0 && a.size() == 3 && a[2]>='0'&&a[2]<='3') {opt.optimize = a[2] - '0';optimize_set=true;} }

@@ -6,6 +6,8 @@
 namespace jau {
 struct CompileOptions {
     int optimize = 0;
+    int android_api = 21;
+    std::string ndk_path;
     bool library_mode = false;
     std::vector<std::string> import_paths;
     std::vector<std::string> native_inputs;
@@ -30,6 +32,9 @@ Result run_bytecode(const std::string& input, const std::vector<std::string>& ar
 Result emit_assembly(const std::string& input, const std::string& output, const std::string& target, const CompileOptions& options = {});
 Result emit_native_ir(const std::string& input,const std::string& output,const CompileOptions& options = {});
 Result lower_native_ir(const std::string& input,const std::string& target,int optimize,std::string& assembly);
+Result emit_portable_header(const std::string& input,const std::string& output,const CompileOptions& options = {});
+Result emit_jir2(const std::string& input,const std::string& output,const CompileOptions& options = {});
+Result portable_build(const std::string& input,const std::string& output,const std::string& target,const std::string& kind,const CompileOptions& options = {},bool from_ir=false);
 Result emit_c_header(const std::string& input,const std::string& output,const std::string& target,const CompileOptions& options = {});
 Result native_build(const std::string& input, const std::string& output, const std::string& target, const CompileOptions& options = {});
 Result bundle_executable(const std::string& input, const std::string& output, const std::string& runtime_path, const CompileOptions& options = {});

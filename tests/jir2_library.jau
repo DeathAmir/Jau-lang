@@ -1,0 +1,2 @@
+use "jir2_source_lib.jau"
+func answer(n) { return sum_squares(n) + 1; }

@@ -1,0 +1,9 @@
+use "jir2_source_lib.jau"
+let words = split("Jau,JIR2,AOT", ",");
+push(words, "native");
+print(join(words, "-"));
+print(sum_squares(10));
+print(7 / 2);
+let a = [1, 2, 3];
+a[1] = 9;
+print(a[1]);

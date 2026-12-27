@@ -358,3 +358,7 @@ JIR is a versioned, target-neutral structured native intermediate representation
 for the AOT subset, not a VM payload. JauAS lowers it to actual ELF or COFF
 relocatable code. See [native pipeline](docs/NATIVE_PIPELINE.md) for all targets,
 optimization levels, ABI limitations and a reproducible performance benchmark.
+
+### JIR2 portable AOT (experimental)
+
+See [JIR2 and Android builds](docs/JIR2.md) for validated target-independent assembly, native cross-compilation, C ABI and optimization budgets.

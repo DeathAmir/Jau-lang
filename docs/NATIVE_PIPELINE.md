@@ -33,8 +33,7 @@ jauld app.obj --target windows-x86_64 --entry main -o app.exe
 Choose the target and optimization level in JauAS, not `jauc ir`.
 The IR does not contain target-specific package link inputs or imports; pass
 native objects/libraries explicitly at link time. Use explicit foreign
-function declarations. Dynamic strings, arrays and indexed access still
-require the VM. Original `jauc asm` and plain x86 assembly input to JauAS remain
+function declarations. Dynamic strings, arrays and indexed access are outside JIR1; use the [JIR2 portable backend](JIR2.md) for native builds of these features. Original `jauc asm` and plain x86 assembly input to JauAS remain
 supported.
 
 ## Native optimization levels

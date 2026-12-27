@@ -183,7 +183,15 @@ class AOT {
         if(is64){call64("GetTickCount64");if(nanos)o<<"  mov rcx, 1000000\n  imul rax, rcx\n";push("rax");}
         else{o<<"  call GetTickCount\n";if(nanos)o<<"  mov ecx, 1000000\n  imul eax, ecx\n";push("eax");}
     }
-    std::optional<int64_t> integer_constant(const Expr* e)const{
+    std::unordered_map<const Expr*,std::optional<int64_t>> fold_cache;
+    std::optional<int64_t> integer_constant(const Expr* e){
+        if(!e)return {};
+        auto found=fold_cache.find(e);
+        if(found!=fold_cache.end())return found->second;
+        auto value=evaluate_integer_constant(e);
+        fold_cache.emplace(e,value);return value;
+    }
+    std::optional<int64_t> evaluate_integer_constant(const Expr* e){
         if(!e)return {};
         if(e->k==Expr::Lit){
             if(auto p=std::get_if<int64_t>(&e->v.data)){
@@ -200,8 +208,8 @@ class AOT {
             return {};
         }
         if(e->k!=Expr::Binary)return {};
-        auto a=integer_constant(e->a.get()),b=integer_constant(e->b.get());
-        if(!a||!b)return {};
+        auto b=integer_constant(e->b.get());if(!b)return {};
+        auto a=integer_constant(e->a.get());if(!a)return {};
         const auto& op=e->text;
         int64_t v=0;
         // The bounded arithmetic case avoids C++ signed overflow, for either target.
@@ -443,6 +451,8 @@ public:
     }
 };
 #include "jau_native_ir.inc"
+#include "jau_jir2.inc"
+#include "jau_portable_build.inc"
 Result emit_c_header(const std::string& input,const std::string& output,const std::string& target,const CompileOptions& options){
     try{
         auto ast=parse_file(input,options);AOT check(target,true,0,options.native_symbols);check.gen(ast);

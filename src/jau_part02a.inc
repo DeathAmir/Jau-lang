@@ -16,7 +16,8 @@ public:
 enum class Op:uint8_t { Const,Null,LoadG,StoreG,LoadL,StoreL,Pop,Add,Sub,Mul,Div,Mod,Neg,Not,BitNot,Eq,Ne,Lt,Le,Gt,Ge,And,Or,BitAnd,BitOr,BitXor,Shl,Shr,Jump,JumpFalse,MakeArray,Index,Call,Ret,Halt,SetIndex };
 struct Ins { Op op; int32_t a=0; };
 struct Fun { std::string name; int32_t arity=0, locals=0; std::vector<Ins> code; };
-struct Program { std::vector<Value> consts; std::vector<std::string> globals; std::vector<Fun> funcs; };
+struct ForeignDecl { std::string name; int arity=0; };
+struct Program { std::vector<ForeignDecl> foreigns; std::vector<Value> consts; std::vector<std::string> globals; std::vector<Fun> funcs; };
 
 static std::optional<Value> fold_binary(const std::string&op,const Value&a,const Value&b){try{
     if(op=="+") return addv(a,b);
@@ -60,8 +61,10 @@ static void optimize_stmts(std::vector<std::unique_ptr<Stmt>>&v){
     for(size_t i=0;i<v.size();++i)if(v[i]->k==Stmt::ReturnS||v[i]->k==Stmt::BreakS||v[i]->k==Stmt::ContinueS){v.erase(v.begin()+i+1,v.end());break;}
 }
 
+static int builtin_arity(int id){static const int arities[]={1,0,1,1,1,1,2,2,2,0,1,1,1,1,1,2,0,1,2,3,2,2,1,1,1,3,2,1,2,1,2,2,0,1,0,0,0,1,1,1,1,2,2,1,1,0,0,1,2,2,2,2,1,2,2,1,2,1,1,2,3,4,5,1,1,0};if(id>=0||id<-66)throw Error("unknown builtin");return arities[-id-1];}
+
 class BC {
-    Program p; std::unordered_map<std::string,int> fidx,gidx; std::unordered_set<std::string> externs; Fun* f=nullptr; bool top=true; std::string current_ns; std::unordered_map<std::string,int> locals; int nextlocal=0;
+    Program p; std::unordered_map<std::string,int> fidx,gidx; std::unordered_set<std::string> externs; std::unordered_map<std::string,int> foreign_ids; bool portable=false; Fun* f=nullptr; bool top=true; std::string current_ns; std::unordered_map<std::string,int> locals; int nextlocal=0;
     std::unordered_set<std::string> const_globals,const_locals;
     std::vector<std::vector<int>> break_jumps, continue_jumps;
     int c(Value v){p.consts.push_back(std::move(v));return (int)p.consts.size()-1;}

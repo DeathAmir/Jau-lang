@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <array>
 #include <cstdlib>
+#include <cerrno>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -33,6 +34,7 @@
 #include <windows.h>
 #else
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <sys/socket.h>
 #include <netdb.h>
 #include <unistd.h>

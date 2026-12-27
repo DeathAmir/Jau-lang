@@ -20,7 +20,7 @@ jobs:
       - name: Native JauPM VM fallback
         shell: pwsh
         run: |
-          & .\build\Release\jauc.exe native tools\jaupm.jau -o jaupm-native.exe --target windows-x86_64 -I stdlib
+          & .\build\Release\jauc.exe native tools\jaupm.jau -o jaupm-native.exe --target windows-x86_64 -I stdlib --vm-fallback
           if ($LASTEXITCODE -ne 0 -or !(Test-Path .\jaupm-native.exe)) { throw 'native JauPM fallback build failed' }
           $v = & .\jaupm-native.exe version
           if ($v -ne 'JauPM 0.7') { throw "native JauPM returned: $v" }
@@ -55,7 +55,7 @@ jobs:
           import "pkg:RuntimeMock"
           print(RuntimeMock.runtime_ok[]);
           '@ | Set-Content -Encoding utf8 consumer.jau
-          & .\build\Release\jauc.exe native consumer.jau -o portable\consumer.exe --target windows-x86_64 -I stdlib
+          & .\build\Release\jauc.exe native consumer.jau -o portable\consumer.exe --target windows-x86_64 -I stdlib --vm-fallback
           if ($LASTEXITCODE -ne 0) { throw 'runtime-backed consumer native build failed' }
           if (!(Test-Path portable\.jau\packages\RuntimeMock\package.jaup)) { throw 'portable package archive was not staged' }
           if (!(Test-Path portable\.jau\packages\RuntimeMock\runtime.dll)) { throw 'portable runtime.dll was not staged' }
@@ -84,7 +84,7 @@ jobs:
           cmake --build build -j2
       - name: Native JauPM VM fallback
         run: |
-          ./build/jauc native tools/jaupm.jau -o jaupm-native --target linux-x86_64 -I stdlib
+          ./build/jauc native tools/jaupm.jau -o jaupm-native --target linux-x86_64 -I stdlib --vm-fallback
           test -x ./jaupm-native
           test "$(./jaupm-native version)" = "JauPM 0.7"
       - name: Runtime package staging
@@ -115,7 +115,7 @@ jobs:
           import "pkg:RuntimeMock"
           print(RuntimeMock.runtime_ok[]);
           EOF
-          ./build/jauc native consumer.jau -o portable/consumer --target linux-x86_64 -I stdlib
+          ./build/jauc native consumer.jau -o portable/consumer --target linux-x86_64 -I stdlib --vm-fallback
           test -f portable/.jau/packages/RuntimeMock/package.jaup
           test -f portable/.jau/packages/RuntimeMock/runtime.so
           unset JAU_HOME

@@ -294,7 +294,7 @@ struct PackageRuntimeStager {
     }
 
     void scan_text(const std::string& text, const fs::path& origin) {
-        static const std::regex import_re(R"(^\s*import\s+\"([^\"]+)\"\s*;?\s*$)");
+        static const std::regex import_re(R"(^\s*(?:import|use)\s+\"([^\"]+)\"\s*;?\s*(?://.*)?$)");
         std::istringstream input(text);
         std::string line;
         while (std::getline(input, line)) {
@@ -384,6 +384,7 @@ struct NativeInvocation {
     std::string target;
     jau::CompileOptions options;
     bool aot_only=false;
+    bool vm_fallback=false;
 };
 
 static NativeInvocation parse_native_invocation(int argc, char** argv) {
@@ -402,6 +403,7 @@ static NativeInvocation parse_native_invocation(int argc, char** argv) {
         else if (argument == "-I" && i + 1 < argc) invocation.options.import_paths.push_back(argv[++i]);
         else if (argument == "--debug") invocation.options.debug = true;
         else if (argument == "--aot-only") invocation.aot_only = true;
+        else if (argument == "--vm-fallback") invocation.vm_fallback = true;
         else if (argument.rfind("-O", 0) == 0 && argument.size() == 3 && argument[2] >= '0' && argument[2] <= '3') {
             invocation.options.optimize = argument[2] - '0';
             optimize_set = true;
@@ -469,7 +471,17 @@ static int extended_native_command(int argc, char** argv) {
                                          !invocation.options.system_libs.empty() ||
                                          !invocation.options.native_imports.empty();
     const bool true_aot_package = package_requires_true_aot(invocation.input, invocation.target, invocation.options);
-    const bool can_fallback = !invocation.aot_only && aot_capability_failure(result.message) &&
+    if (!invocation.vm_fallback && !invocation.aot_only && aot_capability_failure(result.message) &&
+        !explicit_native_linkage && !true_aot_package && invocation.options.subsystem == "console") {
+        auto portable = jau::portable_build(invocation.input, invocation.output, invocation.target, "native", invocation.options);
+        if (portable.ok) {
+            stage_package_runtimes(invocation.input, invocation.output, invocation.target, invocation.options);
+            std::cout << portable.message << "\n";
+            return 0;
+        }
+        std::cerr << "jauc[JIR2]: " << portable.message << "\n";
+    }
+    const bool can_fallback = invocation.vm_fallback && !invocation.aot_only && aot_capability_failure(result.message) &&
                               host_target_matches(invocation.target) &&
                               !explicit_native_linkage &&
                               !true_aot_package &&
@@ -512,6 +524,38 @@ static int extended_native_command(int argc, char** argv) {
     return 1;
 }
 
+static int portable_command(int argc,char** argv,const std::string& command) {
+    if(argc<3)throw std::runtime_error("missing source");
+    jau::CompileOptions o;
+    std::string input=argv[2],output,target="linux-x86_64",kind=command;
+    o.library_mode=command=="shared"||command=="static"||command=="obj"||command=="header";
+    for(int i=3;i<argc;++i){
+        std::string a=argv[i];
+        auto value=[&](){if(i+1>=argc)throw std::runtime_error("missing value for "+a);return std::string(argv[++i]);};
+        if(a=="-o")output=value();
+        else if(a=="--target")target=value();
+        else if(a=="--backend"){if(value()!="portable")throw std::runtime_error("expected portable backend");}
+        else if(a=="--api")o.android_api=std::stoi(value());
+        else if(a=="--ndk")o.ndk_path=value();
+        else if(a=="-I")o.import_paths.push_back(value());
+        else if(a=="--link")o.native_inputs.push_back(value());
+        else if(a=="--system-lib")o.system_libs.push_back(value());
+        else if(a=="--library")o.library_mode=true;
+        else if(a=="--aot-only"){}
+        else if(a=="--emit-cpp")kind="cpp";
+        else if(a.size()==3&&a.rfind("-O",0)==0&&a[2]>='0'&&a[2]<='3')o.optimize=a[2]-'0';
+        else throw std::runtime_error("unsupported portable option: "+a);
+    }
+    if(output.empty())throw std::runtime_error("portable build requires -o");
+    jau::Result r;
+    if(command=="ir2")r=jau::emit_jir2(input,output,o);
+    else if(command=="header")r=jau::emit_portable_header(input,output,o);
+    else r=jau::portable_build(input,output,target,kind,o);
+    if(!r.ok)throw std::runtime_error(r.message);
+    if(kind=="native"&&target.rfind("android-",0)!=0)stage_package_runtimes(input,output,target,o);
+    std::cout<<r.message<<"\n";return 0;
+}
+
 static void extended_help() {
     std::cout << "Jau compiler " << jau::version() << "\nusage:\n"
               << "  jauc build <file.jau> [-o out.jbc] [-O0|-O1|-O2|-O3]\n"
@@ -525,10 +569,10 @@ static void extended_help() {
               << "  jauc native <file.jau> -o program --target <target> [--link native.obj] [--system-lib name] [--import symbol=dll] [--subsystem console|windows] [--aot-only] [-O0..-O3]\n"
               << "  jauc shared <file.jau> -o library --target <target> --export name [--link native.obj] [--system-lib name] [--import symbol=dll]\n"
               << "  jauc static <file.jau> -o library.lib|library.a --target <target> [--link native.obj]\n"
-              << "  jauc targets\n"
+              << "  jauc ir2 <file.jau> -o out.jir2 [--library]\n  Android: --target android-armv7|android-arm64|android-x86|android-x86_64 --ndk PATH --api 21\n  jauc targets\n"
               << "  jauc standalone <file.jau> -o program [--runtime path/to/jur]\n"
               << "  jauc --version\n\n"
-              << "Native executable builds use true AOT when possible. On a matching host target, VM-only standard-library, dynamic string/array and FFI programs automatically fall back to a self-contained embedded-Jau executable.\n"
+              << "Native builds use AOT; --backend portable selects JIR2; --vm-fallback explicitly permits embedded VM on compatible hosts.\n"
               << "Imported package DLL/SO runtimes are staged under .jau/packages beside native executable output so runtime-backed packages remain portable when launched from the output directory.\n"
               << "Multiple --link options are accepted by native, shared and static builds. Shared/static outputs remain true C-ABI AOT artifacts.\n";
 }
@@ -592,6 +636,12 @@ int main(int argc, char** argv) {
             extended_help();
             return 0;
         }
+        bool portable=command=="ir2";
+        for(int i=3;i+1<argc;++i){
+            if(std::string(argv[i])=="--backend"&&std::string(argv[i+1])=="portable")portable=true;
+            if(std::string(argv[i])=="--target"&&std::string(argv[i+1]).rfind("android-",0)==0)portable=true;
+        }
+        if(portable&&(command=="native"||command=="shared"||command=="static"||command=="obj"||command=="ir2"||command=="header"))return portable_command(argc,argv,command);
         if (command == "static") return extended_static_command(argc, argv);
         if (command == "native") return extended_native_command(argc, argv);
         return dispatch_with_safe_windows_sources(argc, argv);
