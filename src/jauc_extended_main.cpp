@@ -383,6 +383,7 @@ struct NativeInvocation {
     std::string output;
     std::string target;
     jau::CompileOptions options;
+    bool aot_only=false;
 };
 
 static NativeInvocation parse_native_invocation(int argc, char** argv) {
@@ -400,6 +401,7 @@ static NativeInvocation parse_native_invocation(int argc, char** argv) {
         else if (argument == "--subsystem" && i + 1 < argc) invocation.options.subsystem = lower_copy_local(argv[++i]);
         else if (argument == "-I" && i + 1 < argc) invocation.options.import_paths.push_back(argv[++i]);
         else if (argument == "--debug") invocation.options.debug = true;
+        else if (argument == "--aot-only") invocation.aot_only = true;
         else if (argument.rfind("-O", 0) == 0 && argument.size() == 3 && argument[2] >= '0' && argument[2] <= '3') {
             invocation.options.optimize = argument[2] - '0';
             optimize_set = true;
@@ -467,7 +469,7 @@ static int extended_native_command(int argc, char** argv) {
                                          !invocation.options.system_libs.empty() ||
                                          !invocation.options.native_imports.empty();
     const bool true_aot_package = package_requires_true_aot(invocation.input, invocation.target, invocation.options);
-    const bool can_fallback = aot_capability_failure(result.message) &&
+    const bool can_fallback = !invocation.aot_only && aot_capability_failure(result.message) &&
                               host_target_matches(invocation.target) &&
                               !explicit_native_linkage &&
                               !true_aot_package &&
@@ -517,8 +519,10 @@ static void extended_help() {
               << "  jauc debug <file.jau> [-- args...]\n"
               << "  jauc check <file.jau> [--target <target>]\n"
               << "  jauc asm <file.jau> -o out.s --target <target> [--library]\n"
+              << "  jauc ir <file.jau> -o out.jir [--library]\n"
+              << "  jauc header <file.jau> -o out.h --target <target>\n"
               << "  jauc obj <file.jau> -o out.o|out.obj --target <target>\n"
-              << "  jauc native <file.jau> -o program --target <target> [--link native.obj] [--system-lib name] [--import symbol=dll] [--subsystem console|windows]\n"
+              << "  jauc native <file.jau> -o program --target <target> [--link native.obj] [--system-lib name] [--import symbol=dll] [--subsystem console|windows] [--aot-only] [-O0..-O3]\n"
               << "  jauc shared <file.jau> -o library --target <target> --export name [--link native.obj] [--system-lib name] [--import symbol=dll]\n"
               << "  jauc static <file.jau> -o library.lib|library.a --target <target> [--link native.obj]\n"
               << "  jauc targets\n"

@@ -1,0 +1,5 @@
+import "aot_abi.jau"
+func main() {
+    print(kernel(1000, 17));
+    return 0;
+}

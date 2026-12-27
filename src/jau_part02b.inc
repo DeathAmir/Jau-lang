@@ -42,17 +42,71 @@ public:
         return p;}
 };
 
-static void w32(std::ostream&o,uint32_t x){o.write((char*)&x,4);} static uint32_t r32(std::istream&i){uint32_t x;i.read((char*)&x,4);if(!i)throw Error("truncated bytecode");return x;}
-static void wstr(std::ostream&o,const std::string&s){w32(o,(uint32_t)s.size());o.write(s.data(),(std::streamsize)s.size());} static std::string rstr(std::istream&i){auto n=r32(i);std::string s(n,'\0');i.read(s.data(),n);if(!i)throw Error("truncated bytecode");return s;}
+static void w32(std::ostream&o,uint32_t x){o.write((char*)&x,4);}
+template<class T> static T read_scalar(std::istream& i){
+    T x{};if(!i.read(reinterpret_cast<char*>(&x),sizeof(x)))throw Error("truncated bytecode");return x;
+}
+static uint32_t r32(std::istream&i){return read_scalar<uint32_t>(i);}
+static uint32_t bounded_count(std::istream&i,uint32_t limit){auto n=r32(i);if(n>limit)throw Error("bytecode count exceeds limit");return n;}
+static void wstr(std::ostream&o,const std::string&s){w32(o,(uint32_t)s.size());o.write(s.data(),(std::streamsize)s.size());}
+static std::string rstr(std::istream&i){
+    auto n=bounded_count(i,16u*1024u*1024u);std::string s(n,'\0');
+    if(!i.read(s.data(),n))throw Error("truncated bytecode string");return s;
+}
 static void save(const Program&p,const fs::path&fn){std::ofstream o(fn,std::ios::binary);if(!o)throw Error("cannot write "+fn.string());o.write("JBC1",4);w32(o,1);w32(o,p.consts.size());for(auto&v:p.consts){uint8_t tag=(uint8_t)v.data.index();o.write((char*)&tag,1);if(tag==1){auto x=std::get<int64_t>(v.data);o.write((char*)&x,8);}else if(tag==2){auto x=std::get<double>(v.data);o.write((char*)&x,8);}else if(tag==3){uint8_t x=std::get<bool>(v.data);o.write((char*)&x,1);}else if(tag==4)wstr(o,std::get<std::string>(v.data));}w32(o,p.globals.size());for(auto&s:p.globals)wstr(o,s);w32(o,p.funcs.size());for(auto&f:p.funcs){wstr(o,f.name);w32(o,f.arity);w32(o,f.locals);w32(o,f.code.size());for(auto&x:f.code){uint8_t op=(uint8_t)x.op;o.write((char*)&op,1);w32(o,(uint32_t)x.a);}}}
-static Program load(const fs::path&fn){std::ifstream i(fn,std::ios::binary);if(!i)throw Error("cannot open "+fn.string());char m[4];i.read(m,4);if(std::memcmp(m,"JBC1",4))throw Error("not Jau bytecode");if(r32(i)!=1)throw Error("unsupported bytecode version");Program p;auto nc=r32(i);for(uint32_t z=0;z<nc;++z){uint8_t tag;i.read((char*)&tag,1);if(tag==0)p.consts.emplace_back();else if(tag==1){int64_t x;i.read((char*)&x,8);p.consts.emplace_back(x);}else if(tag==2){double x;i.read((char*)&x,8);p.consts.emplace_back(x);}else if(tag==3){uint8_t x;i.read((char*)&x,1);p.consts.emplace_back((bool)x);}else if(tag==4)p.consts.emplace_back(rstr(i));else throw Error("bad constant tag");}auto ng=r32(i);for(uint32_t z=0;z<ng;++z)p.globals.push_back(rstr(i));auto nf=r32(i);for(uint32_t z=0;z<nf;++z){Fun f;f.name=rstr(i);f.arity=(int)r32(i);f.locals=(int)r32(i);auto ni=r32(i);for(uint32_t q=0;q<ni;++q){uint8_t op;i.read((char*)&op,1);f.code.push_back({(Op)op,(int32_t)r32(i)});}p.funcs.push_back(std::move(f));}return p;}
+static Program load(const fs::path&fn){
+    if(fs::file_size(fn)>64u*1024u*1024u)throw Error("bytecode file exceeds limit");
+    std::ifstream i(fn,std::ios::binary);if(!i)throw Error("cannot open "+fn.string());
+    char m[4]{};if(!i.read(m,4)||std::memcmp(m,"JBC1",4))throw Error("not Jau bytecode");
+    if(r32(i)!=1)throw Error("unsupported bytecode version");
+    Program p;
+    auto nc=bounded_count(i,1000000);
+    for(uint32_t z=0;z<nc;++z){
+        auto tag=read_scalar<uint8_t>(i);
+        if(tag==0)p.consts.emplace_back();
+        else if(tag==1)p.consts.emplace_back(read_scalar<int64_t>(i));
+        else if(tag==2)p.consts.emplace_back(read_scalar<double>(i));
+        else if(tag==3){auto x=read_scalar<uint8_t>(i);if(x>1)throw Error("invalid bytecode bool");p.consts.emplace_back((bool)x);}
+        else if(tag==4)p.consts.emplace_back(rstr(i));
+        else throw Error("bad constant tag");
+    }
+    auto ng=bounded_count(i,1000000);for(uint32_t z=0;z<ng;++z)p.globals.push_back(rstr(i));
+    auto nf=bounded_count(i,65536);if(!nf)throw Error("bytecode has no entry function");
+    size_t instructions=0;
+    for(uint32_t z=0;z<nf;++z){
+        Fun f;f.name=rstr(i);f.arity=(int)bounded_count(i,4096);f.locals=(int)bounded_count(i,65536);
+        if(f.arity>f.locals)throw Error("invalid bytecode function arity");
+        auto ni=bounded_count(i,4000000);instructions+=ni;
+        if(!ni||instructions>4000000)throw Error("invalid bytecode instruction count");
+        for(uint32_t q=0;q<ni;++q){
+            auto op=read_scalar<uint8_t>(i);
+            if(op>(uint8_t)Op::SetIndex)throw Error("invalid bytecode opcode");
+            auto arg=read_scalar<int32_t>(i);
+            auto code=(Op)op;
+            auto in_range=[&](size_t size){return arg>=0&&(size_t)arg<size;};
+            if((code==Op::Const&&!in_range(nc))||
+               ((code==Op::LoadG||code==Op::StoreG)&&!in_range(ng))||
+               ((code==Op::LoadL||code==Op::StoreL)&&!in_range((size_t)f.locals))||
+               ((code==Op::Jump||code==Op::JumpFalse)&&!in_range(ni))||
+               (code==Op::Call&&(arg < -66||arg >= (int32_t)nf))||
+               (code==Op::MakeArray&&(arg<0||arg>1000000)))
+                throw Error("invalid bytecode operand");
+            f.code.push_back({code,arg});
+        }
+        p.funcs.push_back(std::move(f));
+    }
+    if(p.funcs[0].arity||i.peek()!=std::char_traits<char>::eof())throw Error("invalid bytecode entry/trailing data");
+    return p;
+}
 
 class VM {
-    Program p; std::vector<Value> globals,stack; struct Frame{int fn;size_t ip;std::vector<Value>locals;};std::vector<Frame> frames; bool trace=false;
+    Program p; std::vector<Value> globals,stack; struct Frame{int fn;size_t ip;std::vector<Value>locals;size_t base=0;};std::vector<Frame> frames; bool trace=false;
     std::unordered_set<int64_t> ffi_modules;
     std::unordered_map<int64_t,std::shared_ptr<std::string>> ffi_strings;
     std::string ffi_error;
-    Value pop(){if(stack.empty())throw Error("VM stack underflow");auto v=std::move(stack.back());stack.pop_back();return v;}
+    size_t available()const{return stack.size()-(frames.empty()?0:frames.back().base);}
+    Value& top(){if(!available())throw Error("VM stack underflow");return stack.back();}
+    Value pop(){if(!available())throw Error("VM stack underflow");auto v=std::move(stack.back());stack.pop_back();return v;}
     static void close_module_handle(int64_t raw){if(!raw)return;
 #ifdef _WIN32
         FreeLibrary(reinterpret_cast<HMODULE>(static_cast<uintptr_t>(raw)));
@@ -157,13 +211,13 @@ class VM {
 public:
     explicit VM(Program x,bool t=false):p(std::move(x)),globals(p.globals.size()),trace(t){}
     ~VM(){for(auto raw:ffi_modules)close_module_handle(raw);ffi_modules.clear();ffi_strings.clear();}
-    Value run(){frames.push_back({0,0,std::vector<Value>(std::max(0,p.funcs[0].locals))});while(!frames.empty()){auto&fr=frames.back();auto&fn=p.funcs[fr.fn];if(fr.ip>=fn.code.size())throw Error("instruction pointer out of range");size_t trace_ip=fr.ip;auto in=fn.code[fr.ip++];if(trace)std::cerr<<"[jau:trace] fn="<<fn.name<<" ip="<<trace_ip<<" op="<<(int)in.op<<" arg="<<in.a<<" stack="<<stack.size()<<" frames="<<frames.size()<<"\n";switch(in.op){
-        case Op::Const:stack.push_back(p.consts.at(in.a));break;case Op::Null:stack.emplace_back();break;case Op::LoadG:stack.push_back(globals.at(in.a));break;case Op::StoreG:globals.at(in.a)=stack.back();break;case Op::LoadL:stack.push_back(fr.locals.at(in.a));break;case Op::StoreL:fr.locals.at(in.a)=stack.back();break;case Op::Pop:pop();break;
-        case Op::Add:{auto b=pop(),a=pop();stack.push_back(addv(a,b));break;}case Op::Sub:{auto b=pop(),a=pop();stack.push_back(subv(a,b));break;}case Op::Mul:{auto b=pop(),a=pop();stack.push_back(mulv(a,b));break;}case Op::Div:{auto b=pop(),a=pop();double d=as_double(b);if(d==0)throw Error("division by zero");stack.push_back(as_double(a)/d);break;}case Op::Mod:{auto b=pop(),a=pop();auto d=as_int(b);if(!d)throw Error("division by zero");stack.push_back(as_int(a)%d);break;}case Op::Neg:{auto a=pop();stack.push_back(std::holds_alternative<int64_t>(a.data)?Value(-std::get<int64_t>(a.data)):Value(-as_double(a)));break;}case Op::Not:{auto a=pop();stack.push_back(!a.truthy());break;}case Op::BitNot:{auto a=pop();stack.push_back((int64_t)~as_int(a));break;}
-        case Op::Eq:{auto b=pop(),a=pop();stack.push_back(eq(a,b));break;}case Op::Ne:{auto b=pop(),a=pop();stack.push_back(!eq(a,b));break;}case Op::Lt:{auto b=pop(),a=pop();stack.push_back(as_double(a)<as_double(b));break;}case Op::Le:{auto b=pop(),a=pop();stack.push_back(as_double(a)<=as_double(b));break;}case Op::Gt:{auto b=pop(),a=pop();stack.push_back(as_double(a)>as_double(b));break;}case Op::Ge:{auto b=pop(),a=pop();stack.push_back(as_double(a)>=as_double(b));break;}case Op::And:{auto b=pop(),a=pop();stack.push_back(a.truthy()&&b.truthy());break;}case Op::Or:{auto b=pop(),a=pop();stack.push_back(a.truthy()||b.truthy());break;}case Op::BitAnd:{auto b=pop(),a=pop();stack.push_back((int64_t)(as_int(a)&as_int(b)));break;}case Op::BitOr:{auto b=pop(),a=pop();stack.push_back((int64_t)(as_int(a)|as_int(b)));break;}case Op::BitXor:{auto b=pop(),a=pop();stack.push_back((int64_t)(as_int(a)^as_int(b)));break;}case Op::Shl:{auto b=pop(),a=pop();stack.push_back((int64_t)(as_int(a)<<as_int(b)));break;}case Op::Shr:{auto b=pop(),a=pop();stack.push_back((int64_t)(as_int(a)>>as_int(b)));break;}
-        case Op::Jump:fr.ip=in.a;break;case Op::JumpFalse:if(!stack.back().truthy())fr.ip=in.a;break;
-        case Op::MakeArray:{auto a=std::make_shared<Array>((size_t)in.a);for(int q=in.a-1;q>=0;--q)(*a)[(size_t)q]=pop();stack.push_back(a);break;}
+    Value run(){frames.push_back({0,0,std::vector<Value>(std::max(0,p.funcs[0].locals))});while(!frames.empty()){if(stack.size()>1000000)throw Error("VM operand stack limit exceeded");auto&fr=frames.back();auto&fn=p.funcs[fr.fn];if(fr.ip>=fn.code.size())throw Error("instruction pointer out of range");size_t trace_ip=fr.ip;auto in=fn.code[fr.ip++];if(trace)std::cerr<<"[jau:trace] fn="<<fn.name<<" ip="<<trace_ip<<" op="<<(int)in.op<<" arg="<<in.a<<" stack="<<stack.size()<<" frames="<<frames.size()<<"\n";switch(in.op){
+        case Op::Const:stack.push_back(p.consts.at(in.a));break;case Op::Null:stack.emplace_back();break;case Op::LoadG:stack.push_back(globals.at(in.a));break;case Op::StoreG:globals.at(in.a)=top();break;case Op::LoadL:stack.push_back(fr.locals.at(in.a));break;case Op::StoreL:fr.locals.at(in.a)=top();break;case Op::Pop:pop();break;
+        case Op::Add:{auto b=pop(),a=pop();stack.push_back(addv(a,b));break;}case Op::Sub:{auto b=pop(),a=pop();stack.push_back(subv(a,b));break;}case Op::Mul:{auto b=pop(),a=pop();stack.push_back(mulv(a,b));break;}case Op::Div:{auto b=pop(),a=pop();double d=as_double(b);if(d==0)throw Error("division by zero");stack.push_back(as_double(a)/d);break;}case Op::Mod:{auto b=pop(),a=pop();auto d=as_int(b);if(!d)throw Error("division by zero");auto n=as_int(a);stack.push_back(n==INT64_MIN&&d==-1?int64_t(0):n%d);break;}case Op::Neg:{auto a=pop();stack.push_back(std::holds_alternative<int64_t>(a.data)?Value(wrapped_neg(std::get<int64_t>(a.data))):Value(-as_double(a)));break;}case Op::Not:{auto a=pop();stack.push_back(!a.truthy());break;}case Op::BitNot:{auto a=pop();stack.push_back((int64_t)~as_int(a));break;}
+        case Op::Eq:{auto b=pop(),a=pop();stack.push_back(eq(a,b));break;}case Op::Ne:{auto b=pop(),a=pop();stack.push_back(!eq(a,b));break;}case Op::Lt:{auto b=pop(),a=pop();stack.push_back(as_double(a)<as_double(b));break;}case Op::Le:{auto b=pop(),a=pop();stack.push_back(as_double(a)<=as_double(b));break;}case Op::Gt:{auto b=pop(),a=pop();stack.push_back(as_double(a)>as_double(b));break;}case Op::Ge:{auto b=pop(),a=pop();stack.push_back(as_double(a)>=as_double(b));break;}case Op::And:{auto b=pop(),a=pop();stack.push_back(a.truthy()&&b.truthy());break;}case Op::Or:{auto b=pop(),a=pop();stack.push_back(a.truthy()||b.truthy());break;}case Op::BitAnd:{auto b=pop(),a=pop();stack.push_back((int64_t)(as_int(a)&as_int(b)));break;}case Op::BitOr:{auto b=pop(),a=pop();stack.push_back((int64_t)(as_int(a)|as_int(b)));break;}case Op::BitXor:{auto b=pop(),a=pop();stack.push_back((int64_t)(as_int(a)^as_int(b)));break;}case Op::Shl:{auto b=pop(),a=pop();auto shift=as_int(b);if(shift<0||shift>=64)throw Error("invalid shift count");stack.push_back(signed_bits(uint64_t(as_int(a))<<shift));break;}case Op::Shr:{auto b=pop(),a=pop();auto shift=as_int(b);if(shift<0||shift>=64)throw Error("invalid shift count");auto x=as_int(a);uint64_t bits=uint64_t(x)>>shift;if(x<0&&shift)bits|=~uint64_t(0)<<(64-shift);stack.push_back(signed_bits(bits));break;}
+        case Op::Jump:fr.ip=in.a;break;case Op::JumpFalse:if(!top().truthy())fr.ip=in.a;break;
+        case Op::MakeArray:{if(in.a<0||(size_t)in.a>available())throw Error("VM invalid array size");auto a=std::make_shared<Array>((size_t)in.a);for(int q=in.a-1;q>=0;--q)(*a)[(size_t)q]=pop();stack.push_back(a);break;}
         case Op::Index:{auto idx=as_int(pop());auto arr=pop();auto a=std::get_if<ArrayPtr>(&arr.data);if(!a||!*a)throw Error("indexing expects array");if(idx<0||idx>=(int64_t)(*a)->size())throw Error("array index out of range");stack.push_back((*a)->at((size_t)idx));break;}
         case Op::SetIndex:{auto value=pop();auto idx=as_int(pop());auto arr=pop();auto a=std::get_if<ArrayPtr>(&arr.data);if(!a||!*a)throw Error("indexed assignment expects array");if(idx<0||idx>=(int64_t)(*a)->size())throw Error("array index out of range");(*a)->at((size_t)idx)=value;stack.push_back(value);break;}
-        case Op::Call:{if(in.a<0){stack.push_back(builtin(in.a));break;}auto&callee=p.funcs.at(in.a);if(stack.size()<(size_t)callee.arity)throw Error("not enough arguments");std::vector<Value> loc(std::max(callee.locals,callee.arity));for(int q=callee.arity-1;q>=0;--q)loc[q]=pop();frames.push_back({in.a,0,std::move(loc)});break;}
-        case Op::Ret:{Value rv=pop();frames.pop_back();if(frames.empty())return rv;stack.push_back(std::move(rv));break;}case Op::Halt:return Value();
+        case Op::Call:{if(in.a<0){stack.push_back(builtin(in.a));break;}auto&callee=p.funcs.at(in.a);if(available()<(size_t)callee.arity)throw Error("not enough arguments");std::vector<Value> loc(std::max(callee.locals,callee.arity));for(int q=callee.arity-1;q>=0;--q)loc[q]=pop();if(frames.size()>=1024)throw Error("VM call depth limit exceeded");frames.push_back({in.a,0,std::move(loc),stack.size()});break;}
+        case Op::Ret:{Value rv=pop();stack.resize(fr.base);frames.pop_back();if(frames.empty())return rv;stack.push_back(std::move(rv));break;}case Op::Halt:return Value();

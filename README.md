@@ -289,7 +289,7 @@ Jau is a working experimental toolchain, not a claim of feature parity with matu
 - AOT and VM do not yet expose the same dynamic value surface.
 - Dynamic arrays and JSON helpers are VM/JBC features; unsupported native constructs fail explicitly.
 - Native literal strings can cross the C ABI, but a general owned native string/array ABI is not stable yet.
-- Native AOT supports tested O1/O2/O3 optimizations; VM/JBC optimizer rewrites remain disabled. Native PE EXE/DLL files include a read-only `.jauc` section with `JauC V<version>`, target and requested optimization level. This is native compiler provenance metadata, not an MSVC Rich header or VERSIONINFO resource.
+- Native AOT supports tested O1/O2/O3 optimizations; VM/JBC optimizer rewrites remain disabled. Native PE EXE/DLL files include a read-only `.jauc` section with only `JauC V<version>`. This is native compiler provenance metadata, not an MSVC Rich header or VERSIONINFO resource.
 - `jauas` implements the instruction subset needed by Jau rather than every general assembler dialect.
 - `jauld` is a Jau-focused PE linker, not a complete replacement for every LINK.EXE/LLD feature.
 - Windows DLL creation and loading is regression-tested, but advanced PE features should be added with dedicated tests before being advertised.
@@ -343,3 +343,18 @@ cmake --build build32 --config Release --parallel 2
 **DeathAmir Jau @ DeathAmir 2026 (C)** · MIT License
 
 By @DeathAmir And @wwwamfamly-blip
+
+
+### JIR and native upgrades
+
+```sh
+jauc ir math.jau --library -o math.jir
+jauas math.jir --target linux-x86_64 -O3 -o math.o
+jauas math.jir --target windows-x86_64 -O3 -o math.obj
+jauc header math.jau --target linux-x86_64 -o math.h
+```
+
+JIR is a versioned, target-neutral structured native intermediate representation
+for the AOT subset, not a VM payload. JauAS lowers it to actual ELF or COFF
+relocatable code. See [native pipeline](docs/NATIVE_PIPELINE.md) for all targets,
+optimization levels, ABI limitations and a reproducible performance benchmark.

@@ -1,0 +1,20 @@
+func mix(a, b) {
+    return a * 8 + b + (7 + 5) * (2 + 3);
+}
+func recurse(n) {
+    if (n <= 1) { return 1; }
+    return n * recurse(n - 1);
+}
+func main() {
+    let v = 0;
+    for (let i = 0; i < 10; i++) {
+        if (i == 2) { continue; }
+        if (i >= 7) { break; }
+        v = v + mix(i, 1);
+    }
+    print(v);
+    print(1 + mix(2, mix(1, 2)));
+    print(recurse(6));
+    print("JIR # string");
+    return 0;
+}
