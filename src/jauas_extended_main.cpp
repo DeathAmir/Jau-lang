@@ -41,6 +41,22 @@ static int assemble_native_ir(int argc,char** argv){
     return im.x64?write_elf64(im,output):write_elf32(im,output);
 }
 
+static int assemble_jir2(int argc,char** argv){
+    jau::CompileOptions o;std::string output,target,kind="obj";
+    for(int i=2;i<argc;++i){
+        std::string a=argv[i];auto value=[&](){if(i+1>=argc)throw std::runtime_error("missing value for "+a);return std::string(argv[++i]);};
+        if(a=="-o")output=value();else if(a=="--target")target=value();
+        else if(a=="--ndk")o.ndk_path=value();else if(a=="--api")o.android_api=std::stoi(value());
+        else if(a=="--object")kind="obj";else if(a=="--exe")kind="native";else if(a=="--shared")kind="shared";else if(a=="--static")kind="static";else if(a=="--emit-cpp")kind="cpp";
+        else if(a=="--link")o.native_inputs.push_back(value());else if(a=="--system-lib")o.system_libs.push_back(value());
+        else if(a.size()==3&&a.rfind("-O",0)==0&&a[2]>='0'&&a[2]<='3')o.optimize=a[2]-'0';
+        else throw std::runtime_error("unknown JIR2 option: "+a);
+    }
+    if(output.empty()||(target.empty()&&kind!="cpp"))throw std::runtime_error("JIR2 requires -o and --target");
+    auto r=jau::portable_build(argv[1],output,target,kind,o,true);if(!r.ok)throw std::runtime_error(r.message);
+    std::cout<<r.message<<"\n";return 0;
+}
+
 static bool jauas_object_mode(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--object") return true;
@@ -64,6 +80,7 @@ static std::string jauas_prune_declarative_externs(const fs::path& input) {
 
 int main(int argc, char** argv) {
     try {
+        if(argc>=2&&fs::path(argv[1]).extension()==".jir2")return assemble_jir2(argc,argv);
         if(argc>=2&&fs::path(argv[1]).extension()==".jir")return assemble_native_ir(argc,argv);
         if (argc < 2 || !jauas_object_mode(argc, argv)) {
             return jauas_legacy_entry_point(argc, argv);
