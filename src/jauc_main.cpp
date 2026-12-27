@@ -235,7 +235,7 @@ static void help() {
               << "  jauc targets\n"
               << "  jauc standalone <file.jau> -o program [--runtime path/to/jur]\n"
               << "  jauc --version\n\n"
-              << "Windows native uses Jau's internal jauas + jauld PE32/PE32+ linker. Native defaults to -O3 unless an optimization level is supplied.\n"
+              << "Windows native uses Jau's internal jauas + jauld PE32/PE32+ linker. Native defaults to -O0 unless an optimization level is supplied.\n"
               << "jauc obj emits <object>.jmeta (JAUMETA1) so jauld can infer target, ABI, subsystem and entry symbol.\n"
               << "Native .jaux packages can provide target objects plus system_libs_<platform>/imports_<platform> linker metadata.\n"
               << "Windows --system-lib resolves real DLL exports (or common fallback maps) inside jauld; --import symbol=dll is explicit.\n"
@@ -257,6 +257,8 @@ static int jauc_main_impl(int argc, char** argv) {
     else if (cmd == "debug") { opt.debug=true; r = jau::run_source(input,opt,runargs); }
     else if (cmd == "check") { fs::path tmp=fs::temp_directory_path()/("jau_check_"+std::to_string(std::hash<std::string>{}(input+target))+(target.empty()?".jbc":".s")); if(target.empty())r=jau::compile_file(input,tmp.string(),opt);else r=emit_with_native_symbols(input,tmp.string(),target,opt);std::error_code ec;fs::remove(tmp,ec);if(r.ok)r={true,"check passed: "+input}; }
     else if (cmd == "build") { if (output.empty()) output = input.substr(0, input.find_last_of('.')) + ".jbc"; r = jau::compile_file(input, output, opt); }
+    else if (cmd == "ir") { if(!target.empty()){std::cerr<<"jauc: ir is target-neutral; select the target in jauas\n";return 2;}if(output.empty())output="out.jir";r=jau::emit_native_ir(input,output,opt); }
+    else if (cmd == "header") { if(target.empty())target="linux-x86_64";if(output.empty())output="out.h";r=jau::emit_c_header(input,output,target,opt); }
     else if (cmd == "asm") { if (output.empty()) output = "out.s"; if (target.empty()) target = "linux-x86_64"; r = emit_with_native_symbols(input, output, target, opt); }
     else if (cmd == "obj") { if (target.empty()) target = "linux-x86_64"; if (output.empty()) output = is_windows_target(target) ? "out.obj" : "out.o"; opt.library_mode = true; auto temp = fs::temp_directory_path() / ("jau_obj_" + std::to_string(std::hash<std::string>{}(input + output)) + ".s"); r = emit_with_native_symbols(input, temp.string(), target, opt); if (r.ok) { fs::path self = current_executable_path(argv[0]); fs::path assembler = self.parent_path() /
 #ifdef _WIN32

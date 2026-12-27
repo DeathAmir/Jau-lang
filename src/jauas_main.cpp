@@ -31,6 +31,18 @@ static void patch32(std::vector<uint8_t>&o,size_t p,uint32_t v){if(p+4>o.size())
 static void align_to(std::vector<uint8_t>&o,size_t n){while(o.size()%n)o.push_back(0);}
 static void put_name8(std::vector<uint8_t>&o,const std::string&name){for(size_t i=0;i<8;++i)o.push_back(i<name.size()?(uint8_t)name[i]:0);}
 
+static std::string strip_comment(const std::string& line){
+    bool quoted=false,escaped=false;
+    for(size_t i=0;i<line.size();++i){
+        char ch=line[i];
+        if(escaped){escaped=false;continue;}
+        if(quoted&&ch=='\\'){escaped=true;continue;}
+        if(ch=='"')quoted=!quoted;
+        else if(ch=='#'&&!quoted)return line.substr(0,i);
+    }
+    return line;
+}
+
 static std::string unquote(const std::string&s){
     auto a=s.find('"'),b=s.rfind('"');
     if(a==std::string::npos||b<=a)throw std::runtime_error("bad string directive");
@@ -58,7 +70,7 @@ static int build_legacy_elf(const std::string&in,const std::string&out,const std
     std::vector<uint8_t> code,data;std::unordered_map<std::string,size_t> clabel,dlabel;std::vector<BootFix> fix;bool text=true;std::string line;
     auto imm=[](const std::string&s)->uint64_t{return (uint64_t)std::stoll(trim(s),nullptr,0);};
     while(std::getline(f,line)){
-        auto hash=line.find('#');if(hash!=std::string::npos)line=line.substr(0,hash);line=trim(line);if(line.empty())continue;
+        line=trim(strip_comment(line));if(line.empty())continue;
         if(line==".text"){text=true;continue;}
         if(starts(line,".section")){text=line.find(".rodata")==std::string::npos;continue;}
         if(line[0]=='.')continue;
@@ -138,7 +150,7 @@ struct AsmImage{
 };
 
 static int reg64(const std::string&r){
-    static const std::map<std::string,int> m={{"rax",0},{"rcx",1},{"rdx",2},{"rbx",3},{"rsp",4},{"rbp",5},{"rsi",6},{"rdi",7},{"r8",8},{"r9",9}};
+    static const std::map<std::string,int> m={{"rax",0},{"rcx",1},{"rdx",2},{"rbx",3},{"rsp",4},{"rbp",5},{"rsi",6},{"rdi",7},{"r8",8},{"r9",9},{"r10",10},{"r11",11}};
     auto it=m.find(r);return it==m.end()?-1:it->second;
 }
 static int reg32(const std::string&r){
@@ -189,13 +201,12 @@ static void emit_local_rel(AsmImage&im,const std::string&label,size_t instr_end)
     size_t p=im.text.size();u32(im.text,0);im.local_fixes.push_back({p,label,instr_end+4});
 }
 
-static AsmImage assemble_object_text(const std::string&input,const std::string&target){
+static AsmImage assemble_object_stream(std::istream& f,const std::string&target){
     AsmImage im;im.windows=starts(target,"windows-");im.x64=target.find("x86_64")!=std::string::npos;
     if(target!="linux-x86_64"&&target!="linux-x86"&&target!="windows-x86_64"&&target!="windows-x86")throw std::runtime_error("unknown target: "+target);
-    std::ifstream f(input);if(!f)throw std::runtime_error("cannot open input: "+input);
     enum Sec{TEXT,RODATA};Sec sec=TEXT;std::string line;
     while(std::getline(f,line)){
-        auto hash=line.find('#');if(hash!=std::string::npos)line=line.substr(0,hash);line=trim(line);if(line.empty())continue;
+        line=trim(strip_comment(line));if(line.empty())continue;
         if(line==".text"){sec=TEXT;continue;}
         if(starts(line,".section")){if(line.find(".rodata")!=std::string::npos||line.find(".rdata")!=std::string::npos)sec=RODATA;else sec=TEXT;continue;}
         if(starts(line,".intel_syntax"))continue;
@@ -256,6 +267,10 @@ static AsmImage assemble_object_text(const std::string&input,const std::string&t
 
         if(starts(line,"mov ")){
             auto [dst,src]=operands(line,4);
+            if(!im.x64&&reg32(dst)>=0&&starts(src,"OFFSET FLAT:")){
+                o.push_back((uint8_t)(0xb8+reg32(dst)));size_t p=o.size();u32(o,0);
+                im.relocs.push_back({p,trim(src.substr(12)),RelocKind::Abs32,false});continue;
+            }
             Mem dm=parse_mem(dst,im.x64),sm=parse_mem(src,im.x64);
             int dr=im.x64?reg64(dst):reg32(dst),sr=im.x64?reg64(src):reg32(src);
             if(dm.ok&&sr>=0){emit_mem_disp(o,sr,dm,im.x64,true);continue;}
@@ -265,7 +280,11 @@ static AsmImage assemble_object_text(const std::string&input,const std::string&t
             }
             if(dr>=0&&isnum(src)){
                 int64_t v=num(src);
-                if(im.x64){rex(o,true,0,0,dr);o.push_back((uint8_t)(0xb8+(dr&7)));u64(o,(uint64_t)v);}
+                if(im.x64){
+                    rex(o,true,0,0,dr);
+                    if(v>=INT32_MIN&&v<=INT32_MAX){o.push_back(0xc7);o.push_back(modrm(3,0,dr));u32(o,(uint32_t)(int32_t)v);}
+                    else{o.push_back((uint8_t)(0xb8+(dr&7)));u64(o,(uint64_t)v);}
+                }
                 else{o.push_back((uint8_t)(0xb8+(dr&7)));u32(o,(uint32_t)v);}
                 continue;
             }
@@ -283,8 +302,8 @@ static AsmImage assemble_object_text(const std::string&input,const std::string&t
                 uint8_t opc=op=="add"?0x01:op=="sub"?0x29:op=="and"?0x21:op=="or"?0x09:op=="xor"?0x31:op=="cmp"?0x39:0x85;
                 if(im.x64)rex(o,true,sr,0,dr);o.push_back(opc);o.push_back(modrm(3,sr,dr));continue;
             }
-            if(isnum(src)&&(op=="add"||op=="sub"||op=="cmp")){
-                int64_t v=num(src);int ext=op=="add"?0:op=="sub"?5:7;if(im.x64)rex(o,true,ext,0,dr);
+            if(isnum(src)&&(op=="add"||op=="sub"||op=="cmp"||op=="and"||op=="or"||op=="xor")){
+                int64_t v=num(src);int ext=op=="add"?0:op=="or"?1:op=="and"?4:op=="sub"?5:op=="xor"?6:7;if(im.x64)rex(o,true,ext,0,dr);
                 if(v>=-128&&v<=127){o.push_back(0x83);o.push_back(modrm(3,ext,dr));o.push_back((uint8_t)(int8_t)v);}
                 else{o.push_back(0x81);o.push_back(modrm(3,ext,dr));u32(o,(uint32_t)(int32_t)v);}
                 continue;
@@ -309,7 +328,16 @@ static AsmImage assemble_object_text(const std::string&input,const std::string&t
             if(im.x64)rex(o,true,2,0,rr);o.push_back(0xf7);o.push_back(modrm(3,2,rr));continue;
         }
         if(starts(line,"shl ")||starts(line,"sar ")){
-            auto sp=line.find(' ');std::string op=line.substr(0,sp);auto [dst,src]=operands(line,sp+1);int rr=im.x64?reg64(dst):reg32(dst);if(rr<0||src!="cl")throw std::runtime_error("unsupported "+op+": "+line);int ext=op=="shl"?4:7;if(im.x64)rex(o,true,0,0,rr);o.push_back(0xd3);o.push_back(modrm(3,ext,rr));continue;
+            auto sp=line.find(' ');std::string op=line.substr(0,sp);auto [dst,src]=operands(line,sp+1);
+            int rr=im.x64?reg64(dst):reg32(dst);
+            if(rr<0)throw std::runtime_error("unsupported "+op+": "+line);
+            int ext=op=="shl"?4:7;
+            if(src=="cl"){if(im.x64)rex(o,true,0,0,rr);o.push_back(0xd3);o.push_back(modrm(3,ext,rr));}
+            else if(isnum(src)){
+                auto n=num(src);if(n<0||n>=(im.x64?64:32))throw std::runtime_error("invalid shift immediate");
+                if(im.x64)rex(o,true,0,0,rr);o.push_back(0xc1);o.push_back(modrm(3,ext,rr));o.push_back((uint8_t)n);
+            }else throw std::runtime_error("unsupported "+op+": "+line);
+            continue;
         }
         if(line=="and al,cl"||line=="and al, cl"){o.insert(o.end(),{0x20,0xc8});continue;}
         if(line=="xor eax,eax"||line=="xor eax, eax"){o.insert(o.end(),{0x31,0xc0});continue;}
@@ -321,8 +349,10 @@ static AsmImage assemble_object_text(const std::string&input,const std::string&t
         if(starts(line,"jmp ")){
             std::string lab=trim(line.substr(4));o.push_back(0xe9);size_t p=o.size();u32(o,0);im.local_fixes.push_back({p,lab,p+4});continue;
         }
-        if(starts(line,"je ")){
-            std::string lab=trim(line.substr(3));o.insert(o.end(),{0x0f,0x84});size_t p=o.size();u32(o,0);im.local_fixes.push_back({p,lab,p+4});continue;
+        if(starts(line,"je ")||starts(line,"jne ")||starts(line,"jl ")||starts(line,"jle ")||starts(line,"jg ")||starts(line,"jge ")){
+            auto sp=line.find(' ');auto op=line.substr(0,sp);auto lab=trim(line.substr(sp+1));
+            const uint8_t code=op=="je"?0x84:op=="jne"?0x85:op=="jl"?0x8c:op=="jle"?0x8e:op=="jg"?0x8f:0x8d;
+            o.insert(o.end(),{0x0f,code});size_t p=o.size();u32(o,0);im.local_fixes.push_back({p,lab,p+4});continue;
         }
 
         throw std::runtime_error("unsupported AOT instruction: "+line);
@@ -477,7 +507,8 @@ static int write_elf32(AsmImage im,const std::string&out){
 }
 
 static int build_object(const std::string&in,const std::string&out,const std::string&target){
-    auto im=assemble_object_text(in,target);
+    std::ifstream f(in);if(!f)throw std::runtime_error("cannot open input: "+in);
+    auto im=assemble_object_stream(f,target);
     if(im.windows)return write_coff(im,out);
     return im.x64?write_elf64(im,out):write_elf32(im,out);
 }

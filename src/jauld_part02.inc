@@ -77,8 +77,8 @@ static int link_pe(const std::vector<std::string>&inputs,const std::string&outpu
     for(auto&p:inputs){auto o=read_coff(p);if(o.machine!=st.machine)throw std::runtime_error("object architecture mismatch: "+p);st.objs.push_back(std::move(o));}
     st.outs={{".text",{},0,0,0,0,0x60000020u},{".rdata",{},0,0,0,0,0x40000040u},{".data",{},0,0,0,0,0xC0000040u},{".idata",{},0,0,0,0,0xC0000040u},{".edata",{},0,0,0,0,0x40000040u},{".jauc",{},0,0,0,0,0x40000040u}};
     // Preserve verifiable compiler provenance in the actual native PE image.
-    const std::string note=std::string("JauC V")+JAU_TOOLCHAIN_VERSION+
-        "\nTarget: "+target+"\nOptimization: O"+std::to_string(opt_level)+"\n";
+    (void)opt_level; // build diagnostics retain the requested optimization level
+    const std::string note=std::string("JauC V")+JAU_TOOLCHAIN_VERSION+"\n";
     st.outs[5].data.assign(note.begin(),note.end());
     st.outs[5].data.push_back(0);
     st.outs[5].virtual_size=(uint32_t)st.outs[5].data.size();

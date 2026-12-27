@@ -13,6 +13,14 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build -j2
       - run: ctest --test-dir build --output-on-failure
+      - name: Native ABI from C++ and Rust
+        run: |
+          ./build/jauc header tests/aot_abi.jau --target linux-x86_64 -o jau_abi.h
+          ./build/jauc obj tests/aot_abi.jau --target linux-x86_64 -O3 -o jau_abi.o
+          c++ -I. tests/aot_abi.cpp jau_abi.o -o abi-cpp
+          ./abi-cpp
+          rustc --edition 2021 tests/aot_abi.rs -C opt-level=3 -C link-arg=jau_abi.o -o abi-rust
+          ./abi-rust
       - run: ./build/jauc build examples/fibonacci.jau -o fibonacci.jbc && ./build/jur fibonacci.jbc
       - run: ./build/jauc asm tests/aot_functions.jau -o native-linux-x64.s --target linux-x86_64 && cc -no-pie native-linux-x64.s -o aot-test && printf '720\n1\n3\n4\n' > expected.txt && ./aot-test > actual.txt && diff -u expected.txt actual.txt
       - run: ./build/jauc standalone examples/fibonacci.jau -o jau-example --runtime ./build/jur && test "$(./jau-example)" = "55"
@@ -37,6 +45,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y g++-multilib
       - run: cmake -S . -B build32 -DCMAKE_CXX_FLAGS=-m32 -DCMAKE_ASM_FLAGS=-m32 -DCMAKE_EXE_LINKER_FLAGS=-m32 -DJAU_ENABLE_ASM_FASTOPS=OFF
       - run: cmake --build build32 -j2
+      - run: ctest --test-dir build32 --output-on-failure -R jau_aot_upgrade
       - run: ./build32/jauc run examples/fibonacci.jau
       - run: ./build32/jauc asm examples/native.jau -o native-linux-x86.s --target linux-x86
       - run: ./build32/jauc standalone examples/fibonacci.jau -o jau-example32 --runtime ./build32/jur && test "$(./jau-example32)" = "55"
@@ -60,7 +69,7 @@ jobs:
       - run: cmake -S . -B build -A x64 -DJAU_ENABLE_ASM_FASTOPS=OFF
       - run: cmake --build build --config Release --parallel 2
       - run: .\build\Release\jauc.exe run examples\hello.jau
-      - run: ctest --test-dir build -C Release --output-on-failure -R "jau_namespaces"
+      - run: ctest --test-dir build -C Release --output-on-failure -R "jau_namespaces|jau_aot_upgrade|jau_native_pe_compiler_metadata"
       - name: VM DLL FFI x64
         shell: pwsh
         run: |
@@ -205,6 +214,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build32 -A Win32 -DJAU_ENABLE_ASM_FASTOPS=OFF
       - run: cmake --build build32 --config Release --parallel 2
+      - run: ctest --test-dir build32 -C Release --output-on-failure -R jau_aot_upgrade
       - run: .\build32\Release\jauc.exe run examples\fibonacci.jau
       - name: VM DLL FFI x86
         shell: pwsh

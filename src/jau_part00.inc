@@ -82,14 +82,24 @@ struct Value {
 
 static bool is_num(const Value& v) { return std::holds_alternative<int64_t>(v.data) || std::holds_alternative<double>(v.data); }
 static double as_double(const Value& v) { if (auto p=std::get_if<double>(&v.data)) return *p; if (auto p=std::get_if<int64_t>(&v.data)) return (double)*p; throw Error("expected number"); }
-static int64_t as_int(const Value& v) { if (auto p=std::get_if<int64_t>(&v.data)) return *p; if (auto p=std::get_if<double>(&v.data)) return (int64_t)*p; throw Error("expected integer"); }
+static int64_t as_int(const Value& v) {
+    if(auto p=std::get_if<int64_t>(&v.data))return *p;
+    if(auto p=std::get_if<double>(&v.data)){
+        if(!std::isfinite(*p)||*p < -9223372036854775808.0||*p >= 9223372036854775808.0)throw Error("integer conversion out of range");
+        return (int64_t)*p;
+    }
+    throw Error("expected integer");
+}
+static int64_t signed_bits(uint64_t u){int64_t v;std::memcpy(&v,&u,sizeof(v));return v;}
+static int64_t wrapped_neg(int64_t v){return signed_bits(uint64_t(0)-uint64_t(v));}
+
 static Value addv(const Value&a,const Value&b){
     if (std::holds_alternative<std::string>(a.data) || std::holds_alternative<std::string>(b.data)) return a.str()+b.str();
     if (std::holds_alternative<int64_t>(a.data)&&std::holds_alternative<int64_t>(b.data)) {
 #ifdef JAU_HAVE_ASM_FASTOPS
         return (int64_t)jau_fast_add_i64(std::get<int64_t>(a.data),std::get<int64_t>(b.data));
 #else
-        return std::get<int64_t>(a.data)+std::get<int64_t>(b.data);
+        return signed_bits(uint64_t(std::get<int64_t>(a.data))+uint64_t(std::get<int64_t>(b.data)));
 #endif
     }
     return as_double(a)+as_double(b);
@@ -99,7 +109,7 @@ static Value subv(const Value&a,const Value&b){
 #ifdef JAU_HAVE_ASM_FASTOPS
         return (int64_t)jau_fast_sub_i64(std::get<int64_t>(a.data),std::get<int64_t>(b.data));
 #else
-        return std::get<int64_t>(a.data)-std::get<int64_t>(b.data);
+        return signed_bits(uint64_t(std::get<int64_t>(a.data))-uint64_t(std::get<int64_t>(b.data)));
 #endif
     }
     return as_double(a)-as_double(b);
@@ -109,6 +119,6 @@ static Value mulv(const Value&a,const Value&b){
 #ifdef JAU_HAVE_ASM_FASTOPS
         return (int64_t)jau_fast_mul_i64(std::get<int64_t>(a.data),std::get<int64_t>(b.data));
 #else
-        return std::get<int64_t>(a.data)*std::get<int64_t>(b.data);
+        return signed_bits(uint64_t(std::get<int64_t>(a.data))*uint64_t(std::get<int64_t>(b.data)));
 #endif
     }
