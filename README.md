@@ -22,7 +22,7 @@
 
 Jau is an experimental programming language and toolchain focused on a compact language, native code generation, explicit interoperability and understandable build stages. It ships a bytecode VM, x86/x86-64 AOT backend, assembler/object writer, an internal Windows PE linker, protected packages, native C/C++ extension packages and the `jaum` project builder.
 
-Jau 0.9 is a **correctness-first** release line. Optimization flags are accepted, but unsafe optimizer transformations remain disabled until their semantic regression coverage is strong enough. Working code is more important than a smaller benchmark number.
+Jau 0.9 is a **correctness-first** release line. Native AOT enables guarded O1 peephole elimination, O2 direct register operands for side-effect-free atoms, and O3 bounded integer literal folding. Unsafe AST and bytecode optimization rewrites remain disabled. Working code is more important than a smaller benchmark number.
 
 ## Hello Jau
 
@@ -289,7 +289,7 @@ Jau is a working experimental toolchain, not a claim of feature parity with matu
 - AOT and VM do not yet expose the same dynamic value surface.
 - Dynamic arrays and JSON helpers are VM/JBC features; unsupported native constructs fail explicitly.
 - Native literal strings can cross the C ABI, but a general owned native string/array ABI is not stable yet.
-- Optimizer transformations are currently disabled/safe-mode while semantic regressions are expanded.
+- Native AOT supports tested O1/O2/O3 optimizations; VM/JBC optimizer rewrites remain disabled. Native PE EXE/DLL files include a read-only `.jauc` section with `JauC V<version>`, target and requested optimization level. This is native compiler provenance metadata, not an MSVC Rich header or VERSIONINFO resource.
 - `jauas` implements the instruction subset needed by Jau rather than every general assembler dialect.
 - `jauld` is a Jau-focused PE linker, not a complete replacement for every LINK.EXE/LLD feature.
 - Windows DLL creation and loading is regression-tested, but advanced PE features should be added with dedicated tests before being advertised.
