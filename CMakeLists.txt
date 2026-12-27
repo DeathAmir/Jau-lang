@@ -66,6 +66,8 @@ add_test(NAME jau_args COMMAND jauc run ${CMAKE_SOURCE_DIR}/tests/args.jau -- al
 add_test(NAME jaupm_where COMMAND jauc run ${CMAKE_SOURCE_DIR}/tools/jaupm.jau -I ${CMAKE_SOURCE_DIR}/stdlib -- where demo)
 add_test(NAME jau_aot_functions COMMAND jauc run ${CMAKE_SOURCE_DIR}/tests/aot_functions.jau)
 add_test(NAME jau_optimizer COMMAND jauc run ${CMAKE_SOURCE_DIR}/tests/optimizer.jau -O3)
+add_test(NAME jau_native_optimizer_aot COMMAND ${CMAKE_COMMAND} -DJAUC=$<TARGET_FILE:jauc> -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DBIN_DIR=${CMAKE_CURRENT_BINARY_DIR} -P ${CMAKE_SOURCE_DIR}/tests/native_optimizer.cmake)
+add_test(NAME jau_native_pe_compiler_metadata COMMAND ${CMAKE_COMMAND} -DJAUC=$<TARGET_FILE:jauc> -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DBIN_DIR=${CMAKE_CURRENT_BINARY_DIR} -DJAU_VERSION=${PROJECT_VERSION} -P ${CMAKE_SOURCE_DIR}/tests/native_pe_metadata.cmake)
 add_test(NAME jau_arrays COMMAND jauc run ${CMAKE_SOURCE_DIR}/tests/arrays.jau -I ${CMAKE_SOURCE_DIR}/stdlib)
 add_test(NAME jau_system_libs COMMAND jauc run ${CMAKE_SOURCE_DIR}/tests/system_libs.jau -I ${CMAKE_SOURCE_DIR}/stdlib)
 add_test(NAME jau_time_api COMMAND jauc run ${CMAKE_SOURCE_DIR}/tests/time_api.jau)
