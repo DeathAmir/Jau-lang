@@ -82,7 +82,7 @@ static std::string read_crypt(std::istream& in,uint64_t n,uint64_t seed){if(n>25
 static bool safe_rel(const std::string& x) {
     if(x.empty()) return false; fs::path p(x);
     if(p.is_absolute()||p.has_root_name()||p.has_root_directory()) return false;
-    auto n=p.lexically_normal(); for(auto&part:n) if(part=="..") return false;
+    auto n=p.lexically_normal(); for(const auto&part:n) if(part=="..") return false;
     return n.string()!=".";
 }
 static bool valid_name(const std::string& n) {
