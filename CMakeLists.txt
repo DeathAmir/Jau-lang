@@ -23,6 +23,7 @@ if(JAU_ENABLE_ASM_FASTOPS AND NOT MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND (CMAK
 endif()
 add_executable(jauas src/jauas_extended_main.cpp)
 add_executable(jauld src/jauld_v2_main.cpp)
+target_compile_definitions(jauld PRIVATE JAU_TOOLCHAIN_VERSION="${PROJECT_VERSION}")
 add_executable(jaum src/jaum_main.cpp)
 add_executable(jauc src/jauc_extended_main.cpp)
 target_link_libraries(jauc PRIVATE jaucore)
